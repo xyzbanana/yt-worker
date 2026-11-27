@@ -106,6 +106,16 @@ async function channelPlaylists(yt: Innertube, params: URLSearchParams) {
   return { channel_id: channelId, count: Math.min(out.length, limit), playlists: out.slice(0, limit) };
 }
 
+// Thumbnails arrive as several sizes; take the one closest to a target width.
+function pickThumbnail(thumbnails, target = 480) {
+    if (!Array.isArray(thumbnails)) return '';
+    const usable = thumbnails.filter((t) => t && t.url);
+    if (usable.length === 0) return '';
+    return usable.reduce((best, t) =>
+        Math.abs((t.width ?? 0) - target) < Math.abs((best.width ?? 0) - target) ? t : best
+    ).url;
+}
+
 async function playlistInfo(yt: Innertube, params: URLSearchParams) {
   const id = params.get('id');
   if (!id) throw new HttpError(400, 'Provide ?id=PL...');
@@ -138,6 +148,7 @@ async function playlistInfo(yt: Innertube, params: URLSearchParams) {
     description: info.description ?? null,
     total_items: info.total_items ?? null,
     last_updated: info.last_updated ?? null,
+    playlistThumbnail: pickThumbnail(info.thumbnails, 480),
     count: Math.min(videos.length, limit),
     videos: videos.slice(0, limit),
   };
