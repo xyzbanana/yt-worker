@@ -173,19 +173,68 @@ async function formatEntry(yt: Innertube, f: any) {
   };
 }
 
+const CLIENTS = ['WEB', 'TV', 'WEB_EMBEDDED', 'MWEB', 'ANDROID', 'IOS'] as const;
+
+/** Try several InnerTube clients; return the first one YouTube lets us play. */
+async function loadVideo(yt: Innertube, id: string) {
+  const tried: string[] = [];
+  let first: any = null;
+  for (const client of CLIENTS) {
+    try {
+      const info: any = await yt.getBasicInfo(id, { client } as any);
+      first ??= info;
+      const st = info.playability_status?.status;
+      if (!st || st === 'OK') return { info, client: client as string, playable: true, tried };
+      tried.push(`${client}:${st}`);
+    } catch (e: any) {
+      tried.push(`${client}:error(${String(e?.message ?? e).slice(0, 80)})`);
+    }
+  }
+  return { info: first, client: null as string | null, playable: false, tried };
+}
+
 async function videoInfo(yt: Innertube, params: URLSearchParams) {
   const id = params.get('id');
   if (!id || !/^[\w-]{11}$/.test(id)) throw new HttpError(400, 'Provide ?id=<11-char video ID>');
   const withFormats = params.get('formats') !== '0';
 
-  const info: any = await yt.getBasicInfo(id);
-  const b = info.basic_info ?? {};
-  const ps = info.playability_status;
-  if (ps && ps.status && ps.status !== 'OK') {
-    throw new HttpError(502, `Video not playable: ${ps.status}${ps.reason ? ' - ' + ps.reason : ''}`);
+  const loaded = await loadVideo(yt, id);
+  let info: any = loaded.info;
+  let fallback: any = null;
+  if (!loaded.playable) {
+    // Player endpoint is blocked (bot-check). Metadata usually still comes from the "next" endpoint.
+    try {
+      const full: any = await yt.getInfo(id);
+      const pi = full.primary_info ?? {};
+      const si = full.secondary_info ?? {};
+      fallback = {
+        title: txt(pi.title) || null,
+        description: txt(si.description) || null,
+        view_count: txt(pi.view_count?.original_view_count ?? pi.view_count?.view_count) || null,
+        published_text: txt(pi.published) || null,
+        channel: { name: txt(si.owner?.author?.name ?? si.owner?.author) || null, id: si.owner?.author?.id ?? null },
+      };
+      info = info ?? full;
+    } catch {
+      /* keep fallback null */
+    }
+    if (!info && !fallback) {
+      throw new HttpError(502, `Blocked by YouTube (attempts: ${loaded.tried.join(', ')})`);
+    }
   }
+  info = info ?? {};
+  const b = info.basic_info ?? {};
 
   const result: any = {
+    playable: loaded.playable,
+    client: loaded.client,
+    ...(loaded.playable
+      ? {}
+      : {
+          blocked_reason: 'YouTube bot-check on this IP; formats and captions unavailable',
+          attempts: loaded.tried,
+          fallback,
+        }),
     id: b.id ?? id,
     title: b.title ?? null,
     description: b.short_description ?? null,
@@ -206,7 +255,7 @@ async function videoInfo(yt: Innertube, params: URLSearchParams) {
       })),
   };
 
-  if (withFormats) {
+  if (withFormats && loaded.playable) {
     const sd = info.streaming_data ?? {};
     const [progressive, adaptive] = await Promise.all([
       Promise.all((sd.formats ?? []).map((f: any) => formatEntry(yt, f))),
