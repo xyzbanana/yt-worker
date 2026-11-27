@@ -9,20 +9,15 @@ export interface Env {
 const TTL = { channel: 6 * 3600, playlists: 3600, playlist: 1800, video: 900, captions: 3600 };
 const MAX_PAGES = 10; // safety cap on continuation requests per call (Worker subrequest limit)
 
-let ytPromise: Promise<Innertube> | null = null;
-function getYT(): Promise<Innertube> {
-  // Reuse the session across requests in the same isolate.
-  if (!ytPromise) {
-    ytPromise = Innertube.create({
-      generate_session_locally: true,
-      lang: 'en',
-      location: 'US',
-    }).catch((e) => {
-      ytPromise = null;
-      throw e;
-    });
-  }
-  return ytPromise;
+// NOTE: do NOT cache the Innertube instance/promise in a global. Workers forbid
+// sharing I/O promises across requests ("promise created by a request that has since ended").
+function getYT(needPlayer: boolean): Promise<Innertube> {
+  return Innertube.create({
+    generate_session_locally: true,
+    retrieve_player: needPlayer, // player (base.js) is only needed to decipher format URLs
+    lang: 'en',
+    location: 'US',
+  });
 }
 
 // ---- helpers ----
@@ -302,7 +297,8 @@ export default {
     if (cached) return cached;
 
     try {
-      const yt = await getYT();
+      const needPlayer = path === '/video' && url.searchParams.get('formats') !== '0';
+      const yt = await getYT(needPlayer);
       let response: Response;
       let ttl = 0;
 
