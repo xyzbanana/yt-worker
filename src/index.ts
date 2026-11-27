@@ -94,9 +94,9 @@ async function channelPlaylists(yt: Innertube, params: URLSearchParams) {
       if (!id) continue;
       out.push({
         id,
-        title: txt(p.title) || txt(p.metadata?.title),
-        video_count: txt(p.video_count) || txt(p.video_count_short) || null,
-        thumbnail: p.thumbnails?.[0]?.url ?? null,
+        title: txt(info.title) || txt(p.metadata?.title),
+        video_count: txt(info.video_count) || txt(p.video_count_short) || null,
+        thumbnail: info.thumbnails?.[0]?.url ?? null,
         url: `https://www.youtube.com/playlist?list=${id}`,
       });
     }
