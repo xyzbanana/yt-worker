@@ -94,9 +94,9 @@ async function channelPlaylists(yt: Innertube, params: URLSearchParams) {
       if (!id) continue;
       out.push({
         id,
-        title: txt(info.title) || txt(p.metadata?.title),
-        video_count: txt(info.video_count) || txt(p.video_count_short) || null,
-        thumbnail: info.thumbnails?.[0]?.url ?? null,
+        title: txt(p.title) || txt(p.metadata?.title),
+        video_count: txt(p.video_count) || txt(p.video_count_short) || null,
+        thumbnail: p.thumbnails?.[0]?.url ?? null,
         url: `https://www.youtube.com/playlist?list=${id}`,
       });
     }
@@ -106,14 +106,32 @@ async function channelPlaylists(yt: Innertube, params: URLSearchParams) {
   return { channel_id: channelId, count: Math.min(out.length, limit), playlists: out.slice(0, limit) };
 }
 
-// Thumbnails arrive as several sizes; take the one closest to a target width.
-function pickThumbnail(thumbnails, target = 480) {
-    if (!Array.isArray(thumbnails)) return '';
-    const usable = thumbnails.filter((t) => t && t.url);
-    if (usable.length === 0) return '';
-    return usable.reduce((best, t) =>
-        Math.abs((t.width ?? 0) - target) < Math.abs((best.width ?? 0) - target) ? t : best
-    ).url;
+/** Entries are PlaylistVideo (id) or LockupView (content_id + content_type). */
+function normalizeWatchId(item: any): string | null {
+  if (!item) return null;
+  const playable = item.content_type === undefined || item.content_type === 'VIDEO' || item.content_type === 'SHORT';
+  return item.id ?? (playable ? item.content_id : null) ?? null;
+}
+
+async function oembed(id: string) {
+  // Unauthenticated; not bot-checked like the player endpoint.
+  try {
+    const target = encodeURIComponent(`https://www.youtube.com/watch?v=${id}`);
+    const res = await fetch(`https://www.youtube.com/oembed?url=${target}&format=json`, {
+      headers: { accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return null;
+    const d: any = await res.json();
+    return {
+      title: String(d.title ?? '').trim() || null,
+      author_name: String(d.author_name ?? '').trim() || null,
+      author_url: String(d.author_url ?? '').trim() || null,
+      thumbnail: String(d.thumbnail_url ?? '').trim() || null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 async function playlistInfo(yt: Innertube, params: URLSearchParams) {
@@ -126,8 +144,10 @@ async function playlistInfo(yt: Innertube, params: URLSearchParams) {
   const videos: any[] = [];
   let pages = 0;
   while (pl) {
-    for (const v of pl.items ?? []) {
-      if (!v?.id) continue; // skip unavailable / non-video items
+    for (let v of pl.items ?? []) {
+      const watchId = normalizeWatchId(v);
+      if (!watchId) continue; // skip unavailable / non-video items
+      v = { ...v, id: watchId, title: v.title ?? v.metadata?.title };
       videos.push({
         id: v.id,
         title: txt(v.title),
@@ -148,7 +168,6 @@ async function playlistInfo(yt: Innertube, params: URLSearchParams) {
     description: info.description ?? null,
     total_items: info.total_items ?? null,
     last_updated: info.last_updated ?? null,
-    playlistThumbnail: pickThumbnail(info.thumbnails, 480),
     count: Math.min(videos.length, limit),
     videos: videos.slice(0, limit),
   };
@@ -228,6 +247,15 @@ async function videoInfo(yt: Innertube, params: URLSearchParams) {
       info = info ?? full;
     } catch {
       /* keep fallback null */
+    }
+    const oe = await oembed(id);
+    if (oe) {
+      fallback = {
+        ...(fallback ?? {}),
+        title: fallback?.title || oe.title,
+        thumbnail: oe.thumbnail,
+        channel: { ...(fallback?.channel ?? {}), name: fallback?.channel?.name || oe.author_name, url: oe.author_url },
+      };
     }
     if (!info && !fallback) {
       throw new HttpError(502, `Blocked by YouTube (attempts: ${loaded.tried.join(', ')})`);
