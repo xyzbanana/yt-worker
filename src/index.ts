@@ -537,10 +537,10 @@ export default {
     const path = url.pathname.replace(/\/+$/, '') || '/';
 
     // Auth: header x-api-key, or ?key= (needed for <video src>) on /stream only.
-    const provided = request.headers.get('x-api-key') ?? (path === '/stream' ? url.searchParams.get('key') : null);
+    /*const provided = request.headers.get('x-api-key') ?? (path === '/stream' ? url.searchParams.get('key') : null);
     if (path === '/stream' && !env.API_KEY) {
       return json({ error: '/stream is disabled until API_KEY secret is set (it would be an open proxy)' }, 403);
-    }
+    }*/
     if (env.API_KEY && provided !== env.API_KEY) return json({ error: 'Unauthorized' }, 401);
 
     if (path === '/') {
